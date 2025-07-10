@@ -10,8 +10,6 @@ if (!fs.existsSync(FILES_DIR)) {
   fs.mkdirSync(FILES_DIR);
 }
 
-const PROTECTED = ['index.js', 'package.json', 'package-lock.json', 'node_modules'];
-
 const server = http.createServer(async (req, res) => {
   // 只允许访问 files 目录
   if (!req.url.startsWith('/')) req.url = '/' + req.url;
@@ -35,7 +33,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
     let filename = decodeURIComponent(req.headers['x-filename'] || 'upload.bin');
-    if (PROTECTED.includes(filename) || filename.includes('..')) {
+    if (filename.includes('..')) {
       res.writeHead(400);
       res.end('Invalid filename');
       return;
