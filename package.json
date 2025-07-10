@@ -1,0 +1,16 @@
+{
+  "name": "simplefileserver",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "LeNotFound",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "serve": "^14.2.4",
+    "serve-handler": "^6.1.6"
+  }
+}
