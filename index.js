@@ -67,6 +67,135 @@ const server = http.createServer(async (req, res) => {
         html = html.replace(/<\/body>/, `
 <script>
 (function(){
+  // 注入样式
+  const style = document.createElement('style');
+  style.textContent = \`
+    #upload-toast-container {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      z-index: 10000;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      pointer-events: none;
+    }
+    .upload-toast {
+      width: 300px;
+      background: #fff;
+      border-radius: 8px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      overflow: hidden;
+      position: relative;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 14px;
+      color: #333;
+      opacity: 0;
+      transform: translateY(-10px);
+      transition: all 0.3s ease;
+      pointer-events: auto;
+    }
+    .upload-toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .upload-toast-content {
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .upload-filename {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1;
+      margin-right: 10px;
+    }
+    .upload-status-icon {
+      width: 20px;
+      height: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: bold;
+    }
+    .upload-progress-bar {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      height: 3px;
+      background: #0076ff;
+      width: 0%;
+      transition: width 0.2s linear;
+    }
+    .upload-toast.success .upload-progress-bar { background: #28a745; }
+    .upload-toast.error .upload-progress-bar { background: #dc3545; }
+    .status-success { color: #28a745; }
+    .status-error { color: #dc3545; }
+    
+    @media (max-width: 600px) {
+      #upload-toast-container {
+        top: 10px;
+        left: 10px;
+        right: 10px;
+        width: auto;
+      }
+      .upload-toast {
+        width: 100%;
+      }
+    }
+  \`;
+  document.head.appendChild(style);
+
+  // 创建容器
+  const container = document.createElement('div');
+  container.id = 'upload-toast-container';
+  document.body.appendChild(container);
+
+  function createUploadToast(filename) {
+    const toast = document.createElement('div');
+    toast.className = 'upload-toast';
+    toast.innerHTML = \`
+      <div class="upload-toast-content">
+        <span class="upload-filename">\${filename}</span>
+        <span class="upload-status-icon"></span>
+      </div>
+      <div class="upload-progress-bar"></div>
+    \`;
+    container.appendChild(toast);
+    // Trigger reflow
+    toast.offsetHeight; 
+    toast.classList.add('show');
+
+    const progressBar = toast.querySelector('.upload-progress-bar');
+    const statusIcon = toast.querySelector('.upload-status-icon');
+
+    return {
+      updateProgress: (percent) => {
+        progressBar.style.width = percent + '%';
+      },
+      success: () => {
+        progressBar.style.width = '100%';
+        toast.classList.add('success');
+        statusIcon.innerHTML = '<span class="status-success">✓</span>';
+        setTimeout(() => removeToast(toast), 3000);
+      },
+      error: () => {
+        toast.classList.add('error');
+        statusIcon.innerHTML = '<span class="status-error">✕</span>';
+        setTimeout(() => removeToast(toast), 5000);
+      }
+    };
+  }
+
+  function removeToast(toast) {
+    toast.classList.remove('show');
+    setTimeout(() => {
+      if (toast.parentNode) toast.parentNode.removeChild(toast);
+    }, 300);
+  }
+
   // 拖拽上传全屏遮罩和交互
   let mask = document.createElement('div');
   mask.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(0,180,255,0.15);color:#0076ff;font-size:2em;pointer-events:none;transition:opacity 0.2s;';
@@ -84,12 +213,42 @@ const server = http.createServer(async (req, res) => {
     if (!files.length) return;
     let dir = location.pathname;
     if(!dir.endsWith('/')) dir = dir.substring(0, dir.lastIndexOf('/')+1);
+    
+    let pendingUploads = files.length;
+    let hasSuccess = false;
+
     for (const file of files) {
+      const toast = createUploadToast(file.name);
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/upload?dir=' + encodeURIComponent(dir));
       xhr.setRequestHeader('x-filename', encodeURIComponent(file.name));
-      xhr.onload = () => { if(xhr.status===200) location.reload(); else alert('上传失败'); };
-      xhr.onerror = () => alert('上传失败');
+      
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+          const percent = (e.loaded / e.total) * 100;
+          toast.updateProgress(percent);
+        }
+      };
+
+      xhr.onload = () => { 
+        if(xhr.status===200) {
+          toast.success();
+          hasSuccess = true;
+        } else {
+          toast.error();
+        }
+        pendingUploads--;
+        if (pendingUploads === 0 && hasSuccess) {
+             setTimeout(() => location.reload(), 1500);
+        }
+      };
+      xhr.onerror = () => {
+        toast.error();
+        pendingUploads--;
+        if (pendingUploads === 0 && hasSuccess) {
+             setTimeout(() => location.reload(), 1500);
+        }
+      };
       xhr.send(file);
     }
   });
