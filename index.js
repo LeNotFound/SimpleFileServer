@@ -9,60 +9,188 @@ const FILES_DIR = path.join(__dirname, 'files');
 if (!fs.existsSync(FILES_DIR)) {
   fs.mkdirSync(FILES_DIR);
 }
+const FILES_REAL_DIR = fs.realpathSync(FILES_DIR);
+
+/**
+ * 校验目标路径是否严格位于基准目录内部（防止同级前缀绕过）
+ */
+function isInsideDir(baseDir, targetPath) {
+  const rel = path.relative(path.resolve(baseDir), path.resolve(targetPath));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * 向上查找目标路径最近的已存在祖先目录
+ */
+function getNearestExistingDir(targetPath) {
+  let current = path.resolve(targetPath);
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  return current;
+}
 
 const server = http.createServer(async (req, res) => {
+  // 解析并规范化请求 URL，分离 pathname 与 searchParams
+  let urlObj;
+  let safePathname;
+  try {
+    const host = req.headers.host || 'localhost';
+    urlObj = new URL(req.url || '/', `http://${host}`);
+    safePathname = decodeURIComponent(urlObj.pathname).replace(/\\+/g, '/');
+  } catch (err) {
+    res.writeHead(400);
+    res.end('Bad Request');
+    return;
+  }
+
   // 只允许访问 files 目录
-  if (!req.url.startsWith('/')) req.url = '/' + req.url;
-  const safeUrl = decodeURIComponent(req.url.replace(/\\+/g, '/'));
-  const absPath = path.join(FILES_DIR, safeUrl);
-  if (!absPath.startsWith(FILES_DIR)) {
+  const absPath = path.join(FILES_DIR, safePathname);
+  if (!isInsideDir(FILES_DIR, absPath)) {
     res.writeHead(403);
     res.end('Forbidden');
     return;
   }
 
-  if (req.method === 'POST' && req.url.startsWith('/upload')) {
+  if (req.method === 'POST' && urlObj.pathname === '/upload') {
     // 上传接口：/upload?dir=xxx
-    const urlObj = new URL(req.url, `http://${req.headers.host}`);
-    let uploadDir = urlObj.searchParams.get('dir') || '/';
+    let rawDir = urlObj.searchParams.get('dir') || '/';
     try {
-      uploadDir = decodeURIComponent(uploadDir);
+      rawDir = decodeURIComponent(rawDir).replace(/\\+/g, '/');
     } catch (err) {
       res.writeHead(400);
       res.end('Bad Request');
       return;
     }
-    uploadDir = path.join(FILES_DIR, uploadDir);
-    if (!uploadDir.startsWith(FILES_DIR)) {
+    const uploadDir = path.join(FILES_DIR, rawDir);
+    if (!isInsideDir(FILES_DIR, uploadDir)) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
     }
-    if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
-    let filename = decodeURIComponent(req.headers['x-filename'] || 'upload.bin');
-    if (filename.includes('..')) {
+
+    // 校验最近已存在祖先目录的真实路径，防止符号链接/目录联接穿越
+    const ancestor = getNearestExistingDir(uploadDir);
+    try {
+      const realAncestor = fs.realpathSync(ancestor);
+      if (!isInsideDir(FILES_REAL_DIR, realAncestor)) {
+        res.writeHead(403);
+        res.end('Forbidden');
+        return;
+      }
+      if (!fs.existsSync(uploadDir)) {
+        fs.mkdirSync(uploadDir, { recursive: true });
+      }
+      const realUploadDir = fs.realpathSync(uploadDir);
+      if (!isInsideDir(FILES_REAL_DIR, realUploadDir)) {
+        res.writeHead(403);
+        res.end('Forbidden');
+        return;
+      }
+    } catch (err) {
+      res.writeHead(400);
+      res.end('Invalid upload directory');
+      return;
+    }
+
+    let filename;
+    try {
+      filename = decodeURIComponent(req.headers['x-filename'] || 'upload.bin');
+    } catch (err) {
       res.writeHead(400);
       res.end('Invalid filename');
       return;
     }
     filename = filename.replace(/#/g, '_');
-    const safeFilename = path.basename(filename);
-    const filePath = path.join(uploadDir, safeFilename);
-    if (!filePath.startsWith(FILES_DIR)) {
+    const baseName = path.basename(filename);
+    if (!baseName || baseName === '.' || baseName === '..' || baseName.includes('\0')) {
+      res.writeHead(400);
+      res.end('Invalid filename');
+      return;
+    }
+
+    const filePath = path.join(uploadDir, baseName);
+    if (!isInsideDir(FILES_DIR, filePath)) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
     }
+
+    // 若目标文件已存在且为符号链接，校验其真实目标仍在 files 目录内
+    let isSymlink = false;
+    try {
+      isSymlink = fs.lstatSync(filePath).isSymbolicLink();
+    } catch (err) {
+      if (err.code !== 'ENOENT') {
+        res.writeHead(500);
+        res.end('Upload error');
+        return;
+      }
+    }
+    if (isSymlink) {
+      try {
+        const realTarget = fs.realpathSync(filePath);
+        if (!isInsideDir(FILES_REAL_DIR, realTarget)) {
+          res.writeHead(403);
+          res.end('Forbidden');
+          return;
+        }
+      } catch (err) {
+        res.writeHead(403);
+        res.end('Forbidden');
+        return;
+      }
+    }
+
     const fileStream = fs.createWriteStream(filePath);
+    let settled = false;
+
+    const cleanupStreams = () => {
+      req.unpipe(fileStream);
+      fileStream.destroy();
+    };
+
+    const failUpload = (statusCode, message) => {
+      if (settled) return;
+      settled = true;
+      cleanupStreams();
+      if (!req.complete) {
+        req.resume();
+      }
+      if (!res.headersSent) {
+        res.writeHead(statusCode);
+        res.end(message);
+      }
+    };
+
+    fileStream.on('finish', () => {
+      if (settled) return;
+      settled = true;
+      if (!res.headersSent) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, filename: baseName }));
+      }
+    });
+
+    fileStream.on('error', () => {
+      failUpload(500, 'Upload error');
+    });
+
+    req.on('error', () => {
+      failUpload(500, 'Upload error');
+    });
+
+    req.on('aborted', () => {
+      if (settled) return;
+      settled = true;
+      cleanupStreams();
+    });
+
     req.pipe(fileStream);
-    req.on('end', () => {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: true, filename: safeFilename }));
-    });
-    req.on('error', (err) => {
-      res.writeHead(500);
-      res.end('Upload error');
-    });
     return;
   }
 
