@@ -278,6 +278,24 @@ const server = http.createServer(async (req, res) => {
   let dragCount = 0;
   function showMask() { mask.style.display = 'flex'; mask.style.opacity = '1'; }
   function hideMask() { mask.style.opacity = '0'; setTimeout(()=>{mask.style.display='none';},200); }
+  let activeUploads = 0;
+  let hasAnySuccess = false;
+  let reloadTimer = null;
+
+  function finishUpload(succeeded) {
+    if (succeeded) {
+      hasAnySuccess = true;
+    }
+    activeUploads--;
+    if (activeUploads === 0 && hasAnySuccess) {
+      if (reloadTimer) clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => {
+        reloadTimer = null;
+        location.reload();
+      }, 1500);
+    }
+  }
+
   window.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
   window.addEventListener('dragenter', e => { e.preventDefault(); dragCount++; showMask(); });
   window.addEventListener('dragleave', e => { e.preventDefault(); dragCount--; if(dragCount<=0) { hideMask(); dragCount=0; } });
@@ -288,8 +306,11 @@ const server = http.createServer(async (req, res) => {
     let dir = location.pathname;
     if(!dir.endsWith('/')) dir = dir.substring(0, dir.lastIndexOf('/')+1);
     
-    let pendingUploads = files.length;
-    let hasSuccess = false;
+    if (reloadTimer) {
+      clearTimeout(reloadTimer);
+      reloadTimer = null;
+    }
+    activeUploads += files.length;
 
     for (const file of files) {
       const toast = createUploadToast(file.name);
@@ -307,21 +328,15 @@ const server = http.createServer(async (req, res) => {
       xhr.onload = () => { 
         if(xhr.status===200) {
           toast.success();
-          hasSuccess = true;
+          finishUpload(true);
         } else {
           toast.error();
-        }
-        pendingUploads--;
-        if (pendingUploads === 0 && hasSuccess) {
-             setTimeout(() => location.reload(), 1500);
+          finishUpload(false);
         }
       };
       xhr.onerror = () => {
         toast.error();
-        pendingUploads--;
-        if (pendingUploads === 0 && hasSuccess) {
-             setTimeout(() => location.reload(), 1500);
-        }
+        finishUpload(false);
       };
       xhr.send(file);
     }
