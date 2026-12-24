@@ -25,6 +25,13 @@ const server = http.createServer(async (req, res) => {
     // 上传接口：/upload?dir=xxx
     const urlObj = new URL(req.url, `http://${req.headers.host}`);
     let uploadDir = urlObj.searchParams.get('dir') || '/';
+    try {
+      uploadDir = decodeURIComponent(uploadDir);
+    } catch (err) {
+      res.writeHead(400);
+      res.end('Bad Request');
+      return;
+    }
     uploadDir = path.join(FILES_DIR, uploadDir);
     if (!uploadDir.startsWith(FILES_DIR)) {
       res.writeHead(403);
