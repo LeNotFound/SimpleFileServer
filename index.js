@@ -38,7 +38,9 @@ const server = http.createServer(async (req, res) => {
       res.end('Invalid filename');
       return;
     }
-    const filePath = path.join(uploadDir, path.basename(filename));
+    filename = filename.replace(/#/g, '_');
+    const safeFilename = path.basename(filename);
+    const filePath = path.join(uploadDir, safeFilename);
     if (!filePath.startsWith(FILES_DIR)) {
       res.writeHead(403);
       res.end('Forbidden');
@@ -48,7 +50,7 @@ const server = http.createServer(async (req, res) => {
     req.pipe(fileStream);
     req.on('end', () => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: true, filename: path.basename(filename) }));
+      res.end(JSON.stringify({ success: true, filename: safeFilename }));
     });
     req.on('error', (err) => {
       res.writeHead(500);
