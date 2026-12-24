@@ -64,90 +64,155 @@ const server = http.createServer(async (req, res) => {
     if (!injected && res.getHeader('Content-Type') && res.getHeader('Content-Type').includes('text/html') && chunk) {
       let html = chunk instanceof Buffer ? chunk.toString('utf8') : chunk;
       if (/<\/body>/.test(html)) {
+        if (/<\/head>/.test(html)) {
+          html = html.replace(/<\/head>/, '<meta name="color-scheme" content="light dark"></head>');
+        }
         html = html.replace(/<\/body>/, `
-<script>
-(function(){
-  // 注入样式
-  const style = document.createElement('style');
-  style.textContent = \`
-    #upload-toast-container {
-      position: fixed;
-      top: 20px;
-      right: 20px;
-      z-index: 10000;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      pointer-events: none;
+<style>
+  :root {
+    color-scheme: light dark;
+  }
+  #upload-toast-container {
+    position: fixed;
+    top: 20px;
+    right: 20px;
+    z-index: 10000;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    pointer-events: none;
+  }
+  .upload-toast {
+    width: 300px;
+    background: #fff;
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    overflow: hidden;
+    position: relative;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 14px;
+    color: #333;
+    opacity: 0;
+    transform: translateY(-10px);
+    transition: all 0.3s ease;
+    pointer-events: auto;
+  }
+  .upload-toast.show {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  .upload-toast-content {
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .upload-filename {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    margin-right: 10px;
+  }
+  .upload-status-icon {
+    width: 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: bold;
+  }
+  .upload-progress-bar {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 3px;
+    background: #0076ff;
+    width: 0%;
+    transition: width 0.2s linear;
+  }
+  .upload-toast.success .upload-progress-bar { background: #28a745; }
+  .upload-toast.error .upload-progress-bar { background: #dc3545; }
+  .status-success { color: #28a745; }
+  .status-error { color: #dc3545; }
+  #upload-mask {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 9999;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0,180,255,0.15);
+    color: #0076ff;
+    font-size: 2em;
+    pointer-events: none;
+    transition: opacity 0.2s;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    body {
+      background: #121212;
+      color: #e5e5e5;
+    }
+    h1, header h1 a {
+      color: #e5e5e5;
+    }
+    header a {
+      color: #4da3ff;
+    }
+    ul a {
+      color: #e5e5e5;
+    }
+    ul a:hover {
+      color: #ffffff;
+    }
+    ul a::before {
+      filter: invert(0.9);
+    }
+    ::selection {
+      background-color: #264f78;
+      color: #ffffff;
+    }
+    ::-moz-selection {
+      background-color: #264f78;
+      color: #ffffff;
     }
     .upload-toast {
-      width: 300px;
-      background: #fff;
-      border-radius: 8px;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-      overflow: hidden;
-      position: relative;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      font-size: 14px;
-      color: #333;
-      opacity: 0;
-      transform: translateY(-10px);
-      transition: all 0.3s ease;
-      pointer-events: auto;
-    }
-    .upload-toast.show {
-      opacity: 1;
-      transform: translateY(0);
-    }
-    .upload-toast-content {
-      padding: 12px 16px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    .upload-filename {
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      flex: 1;
-      margin-right: 10px;
-    }
-    .upload-status-icon {
-      width: 20px;
-      height: 20px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: bold;
+      background: #1e1e1e;
+      color: #e5e5e5;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+      border: 1px solid #333;
     }
     .upload-progress-bar {
-      position: absolute;
-      bottom: 0;
-      left: 0;
-      height: 3px;
-      background: #0076ff;
-      width: 0%;
-      transition: width 0.2s linear;
+      background: #4da3ff;
     }
-    .upload-toast.success .upload-progress-bar { background: #28a745; }
-    .upload-toast.error .upload-progress-bar { background: #dc3545; }
-    .status-success { color: #28a745; }
-    .status-error { color: #dc3545; }
-    
-    @media (max-width: 600px) {
-      #upload-toast-container {
-        top: 10px;
-        left: 10px;
-        right: 10px;
-        width: auto;
-      }
-      .upload-toast {
-        width: 100%;
-      }
+    .upload-toast.success .upload-progress-bar { background: #3fb950; }
+    .upload-toast.error .upload-progress-bar { background: #f85149; }
+    .status-success { color: #3fb950; }
+    .status-error { color: #f85149; }
+    #upload-mask {
+      background: rgba(0,140,255,0.22);
+      color: #60a5fa;
     }
-  \`;
-  document.head.appendChild(style);
+  }
 
+  @media (max-width: 600px) {
+    #upload-toast-container {
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      width: auto;
+    }
+    .upload-toast {
+      width: 100%;
+    }
+  }
+</style>
+<script>
+(function(){
   // 创建容器
   const container = document.createElement('div');
   container.id = 'upload-toast-container';
@@ -198,8 +263,8 @@ const server = http.createServer(async (req, res) => {
 
   // 拖拽上传全屏遮罩和交互
   let mask = document.createElement('div');
-  mask.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(0,180,255,0.15);color:#0076ff;font-size:2em;pointer-events:none;transition:opacity 0.2s;';
-  mask.innerHTML = '松开文件以上传';
+  mask.id = 'upload-mask';
+  mask.textContent = '松开文件以上传';
   document.body.appendChild(mask);
   let dragCount = 0;
   function showMask() { mask.style.display = 'flex'; mask.style.opacity = '1'; }
